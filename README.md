@@ -155,25 +155,25 @@ branch. An existing local or fetched remote branch name is refused.
 Use `git switch histories-rewrite` or another Git client to switch between
 existing branches. WipStream has no general branch-switching command.
 
-## Save work without finishing the task
+## Push work without finishing the task
 
 Save your editor's files, then checkpoint and publish:
 
 ```sh
-wipstream save -m "Implement the first part"
+wipstream push -m "Implement the first part"
 ```
 
-Repeat Save whenever useful while the task is unfinished. Without `-m`, an
+Repeat Push whenever useful while the task is unfinished. Without `-m`, an
 interactive run asks for a message when there are changes to commit. A clean
 Save publishes existing safe commits without creating an empty commit.
 
-Save stages all non-ignored additions, changes, and deletions, including work
+Push stages all non-ignored additions, changes, and deletions, including work
 you had not staged yourself. It includes commits made in another Git client
 and synchronizes safe advances across **all ordinary branches**. Ignored files
 and empty directories are not included; dirty submodules must be handled first.
 
-The Go app reads files on disk. Save unsaved editor buffers yourself before
-running it.
+The wipstream Go app reads files on disk. You must save unsaved editor buffers yourself in
+your editor before running it.
 
 **Wait for Save to succeed before continuing on another computer.** A local
 checkpoint can succeed while publication fails. If Save returns an error,
@@ -266,7 +266,7 @@ manually.
 | --- | --- | --- |
 | [init](doc/commands.md#init) | Initialize Repository | Set up a clone and choose authoritative work. |
 | [get](doc/commands.md#get) | Get from Remote | Retrieve all branches before resuming here. |
-| [save](doc/commands.md#save) | Commit and Save | Checkpoint files and synchronize all branches. |
+| [push](doc/commands.md#save) | Commit and Push | Checkpoint files and synchronize all branches. |
 | [start](doc/commands.md#start) | Start Branch | Begin a task from the current branch. |
 | [finish](doc/commands.md#finish) | Finish Branch | Incorporate completed work into its parent. |
 | [update](doc/commands.md#update) | Update from Parent | Bring the parent's history into the task branch. |
