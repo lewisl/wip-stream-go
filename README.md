@@ -60,7 +60,7 @@ This is an initial compatibility implementation. See the
 2. Configure your Git commit identity and remote access as you would for normal
    Git use. WipStream uses Git's existing credentials and honors commit hooks.
 3. Save your editor's files to disk, then run `wipstream init` inside each clone.
-   Successful initialization checks out the remote default branch. A clone
+   For an existing project, setup checks out the remote default branch. A clone
    already initialized by the extension can be used directly by the Go app.
 4. Start new work with `wipstream start`, or select an existing branch with
    `git switch` or another Git client.
@@ -74,7 +74,13 @@ Use `wipstream -C /path/to/project init` to select a clone without changing the
 shell's working directory. For a remote other than `origin`, pass
 `wipstream init --remote upstream`.
 
-The remote must identify a default branch, support atomic pushes, and allow the
+**Starting a project with an empty remote?** Make your first local commit on
+the desired branch, usually `main`. Run `wipstream init` and choose **Publish
+this machine's work**, or run `wipstream init --authority local-work`.
+WipStream checkpoints any pending changes, publishes all ordinary branches,
+sets up tracking, and leaves the current branch checked out.
+
+A populated remote must identify a default branch. The remote must support atomic pushes and allow the
 branch creation, updates, and deletions your workflow uses. Stop any folder synchronization
 service from modifying these clones; do not synchronize their `.git` directories.
 

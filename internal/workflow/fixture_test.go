@@ -30,7 +30,8 @@ func command(t *testing.T, dir string, args ...string) string {
 	return strings.TrimSpace(string(b))
 }
 
-func newFixture(t *testing.T) fixture {
+// newProject stops after the first local commit and remote add, before any push.
+func newProject(t *testing.T) fixture {
 	t.Helper()
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
 	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
@@ -49,7 +50,18 @@ func newFixture(t *testing.T) fixture {
 	command(t, seed, "add", ".")
 	command(t, seed, "commit", "-m", "base")
 	command(t, seed, "remote", "add", "origin", remote)
-	command(t, seed, "push", "-u", "origin", "main")
+	repo, err := git.Open(context.Background(), seed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return fixture{root: root, remote: remote, first: repo}
+}
+
+func newFixture(t *testing.T) fixture {
+	t.Helper()
+	project := newProject(t)
+	root, remote := project.root, project.remote
+	command(t, project.first.Root, "push", "-u", "origin", "main")
 	repos := []*git.Repository{}
 	for _, name := range []string{"first", "second"} {
 		dir := filepath.Join(root, name)

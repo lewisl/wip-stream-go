@@ -10,6 +10,7 @@ if (!reference) throw Error("Set WIPSTREAM_REFERENCE to the compiled TypeScript 
 const binary = path.resolve(process.env.WIPSTREAM_GO_BINARY || "bin/wipstream");
 const { GitRepository } = require(path.join(reference, "out/git"));
 const sync = require(path.join(reference, "out/generalized-workflow"));
+const setup = require(path.join(reference, "out/setup-workflow"));
 const lifecycle = require(path.join(reference, "out/lifecycle-workflow"));
 const conflict = require(path.join(reference, "out/conflict-workflow"));
 const operations = require(path.join(reference, "out/operations"));
@@ -27,21 +28,22 @@ function go(dir, args, expected = 0) {
 }
 function write(dir, name, value) { fs.writeFileSync(path.join(dir, name), value); }
 function commit(dir, name, value) { write(dir, name, value); git(dir, ["add", "--all"]); git(dir, ["commit", "-m", name]); }
-async function fixture(run) {
+async function fixture(run, { emptyRemote = false } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "wipstream-interop-"));
   write(root, "fixture-marker", "disposable");
   const remote = path.join(root, "remote.git"), seed = path.join(root, "seed");
   git(root, ["init", "--bare", "--initial-branch=main", remote]);
   git(root, ["init", "--initial-branch=main", seed]);
   git(seed, ["config", "user.name", "Fixture"]); git(seed, ["config", "user.email", "fixture@example.invalid"]);
-  commit(seed, "main.txt", "base\n"); git(seed, ["remote", "add", "origin", remote]); git(seed, ["push", "origin", "main"]);
+  commit(seed, "main.txt", "base\n"); git(seed, ["remote", "add", "origin", remote]);
+  if (!emptyRemote) git(seed, ["push", "origin", "main"]);
   async function clone(name) {
     const dir = path.join(root, name);
     assert.ok(dir.startsWith(root + path.sep) && fs.existsSync(path.join(root, "fixture-marker")));
     git(root, ["clone", remote, dir]); git(dir, ["config", "user.name", "Fixture"]); git(dir, ["config", "user.email", "fixture@example.invalid"]);
     return { dir, repo: await GitRepository.open(dir) };
   }
-  try { await run({ root, remote, clone }); } finally { fs.rmSync(root, { recursive: true, force: true }); }
+  try { await run({ root, remote, seed, clone }); } finally { fs.rmSync(root, { recursive: true, force: true }); }
 }
 async function saved(repo) { const r = await sync.commitAndSave(repo); assert.equal(r.published, true, r.message); }
 async function conflictFixture(clone) {
@@ -51,6 +53,27 @@ async function conflictFixture(clone) {
   write(b.dir, "main.txt", "parent\n"); await saved(b.repo); return { a, b };
 }
 const cases = [
+  ["Go first publication -> TypeScript save -> Go get", async ({ seed, remote }) => {
+    const repo = await GitRepository.open(seed);
+    const original = await repo.hash("HEAD");
+    const result = go(seed, ["init", "--authority", "local-work"]);
+    const receipt = await operations.readOperationReceipt(repo, result.operationId);
+    assert.equal(receipt.status, "completed");
+    assert.deepEqual(receipt.plan.remoteRefUpdates, [{ ref: "refs/heads/main", expected: null, proposed: original }]);
+    write(seed, "next.txt", "from TypeScript\n");
+    await saved(repo);
+    go(seed, ["get"]);
+    assert.equal(git(remote, ["show", "main:next.txt"]), "from TypeScript");
+  }, { emptyRemote: true }],
+  ["TypeScript first publication -> Go push -> TypeScript get", async ({ seed, remote }) => {
+    const repo = await GitRepository.open(seed);
+    const result = await setup.executeRepositorySetup(repo, await setup.inspectRepositorySetup(repo), { kind: "local-work" });
+    assert.equal(result.kind, "completed", result.message);
+    write(seed, "next.txt", "from Go\n");
+    go(seed, ["push", "-m", "next checkpoint"]);
+    await sync.getFromRemote(repo);
+    assert.equal(git(remote, ["show", "main:next.txt"]), "from Go");
+  }, { emptyRemote: true }],
   ["TypeScript -> Go -> TypeScript branch lifecycle and receipts", async ({ clone }) => {
     const a = await clone("a"); await sync.initializeRepository(a.repo);
     go(a.dir, ["start", "feature"]); write(a.dir, "work.txt", "TS checkpoint\n"); await saved(a.repo);
@@ -132,4 +155,10 @@ const cases = [
     await saved(a.repo); go(a.dir, ["undo", "--yes"]); assert.deepEqual(fs.readFileSync(path.join(a.dir, "binary.dat")), Buffer.from([0, 1, 255])); assert.equal(fs.readFileSync(path.join(a.dir, "spaces.txt"), "utf8"), " spaces  \n\n"); assert.equal(fs.existsSync(path.join(a.dir, "main.txt")), false);
   }],
 ];
-(async () => { for (const [name, run] of cases) { await fixture(run); console.log("PASS " + name); } console.log(cases.length + " interoperability scenarios passed"); })().catch(e => { console.error(e.stack); process.exitCode = 1; });
+(async () => {
+  for (const [name, run, options] of cases) {
+    await fixture(run, options);
+    console.log("PASS " + name);
+  }
+  console.log(cases.length + " interoperability scenarios passed");
+})().catch(e => { console.error(e.stack); process.exitCode = 1; });

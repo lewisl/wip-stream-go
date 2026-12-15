@@ -40,7 +40,10 @@ func TestRemoteAdoptionPreservesIgnoredAndBacksUp(t *testing.T) {
 func TestStaleApprovalRefusesChangedFiles(t *testing.T) {
 	f := newFixture(t)
 	write(t, f.first.Root, "main.txt", "before")
-	opts := Options{InitChoice: func(string) (string, error) { write(t, f.first.Root, "main.txt", "after"); return "remote", nil }, Discard: true}
+	opts := Options{InitChoice: func(InitPreview) (string, error) {
+		write(t, f.first.Root, "main.txt", "after")
+		return "remote", nil
+	}, Discard: true}
 	_, e := Init(f.first, opts)
 	requireError(t, e, "SETUP_STATE_CHANGED")
 	b, e := os.ReadFile(filepath.Join(f.first.Root, "main.txt"))
@@ -53,7 +56,7 @@ func TestStaleApprovalRefusesChangedIntentToAdd(t *testing.T) {
 	f := newFixture(t)
 	write(t, f.first.Root, "empty.txt", "")
 	command(t, f.first.Root, "add", "--intent-to-add", "empty.txt")
-	opts := Options{InitChoice: func(string) (string, error) {
+	opts := Options{InitChoice: func(InitPreview) (string, error) {
 		command(t, f.first.Root, "add", "empty.txt")
 		return "remote", nil
 	}, Discard: true}

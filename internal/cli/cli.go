@@ -71,14 +71,7 @@ func New() *cobra.Command {
 				e := huh.NewConfirm().Title(preview).Value(&approved).Run()
 				return approved, e
 			}
-			opts.InitChoice = func(preview string) (string, error) {
-				if !term.IsTerminal(int(os.Stdin.Fd())) {
-					return "", fmt.Errorf("authority choice required; pass --authority local-work, remote, reconcile, or cancel")
-				}
-				var value string
-				e := huh.NewSelect[string]().Title(preview).Options(huh.NewOption("Use the remote's version", "remote"), huh.NewOption("Commit this machine's work and save to remote", "local-work"), huh.NewOption("Resolve differences locally, then save to remote", "reconcile"), huh.NewOption("Cancel", "cancel")).Value(&value).Run()
-				return value, e
-			}
+			opts.InitChoice = chooseInitAuthority
 			opts.RemoteBackup = func() (string, bool, error) {
 				if !term.IsTerminal(int(os.Stdin.Fd())) {
 					return "", false, fmt.Errorf("remote replacement requires --backup-parent or --discard-local-work")
@@ -185,7 +178,7 @@ func New() *cobra.Command {
 		case "recover":
 			cmd.Flags().StringVar(&operation, "operation", "", "Incomplete operation ID")
 		}
-		if strings.Contains("|init|save|finish|condense|reconcile|continue|", "|"+name+"|") {
+		if strings.Contains("|init|push|finish|condense|reconcile|continue|", "|"+name+"|") {
 			cmd.Flags().StringVarP(&message, "message", "m", "", "Commit message")
 		}
 		if name == "finish" || name == "update" || name == "condense" {
@@ -197,6 +190,33 @@ func New() *cobra.Command {
 		root.AddCommand(cmd)
 	}
 	return root
+}
+
+func chooseInitAuthority(preview workflow.InitPreview) (string, error) {
+	interactive := term.IsTerminal(int(os.Stdin.Fd()))
+	var value string
+	if preview.EmptyRemote {
+		if !interactive {
+			return "", fmt.Errorf("remote %q is empty. Pass --authority local-work to publish or --authority cancel", preview.RemoteName)
+		}
+		title := fmt.Sprintf("Remote %q is empty. Publish all ordinary branches and stay on %q?", preview.RemoteName, preview.Checkout)
+		err := huh.NewSelect[string]().Title(title).Options(
+			huh.NewOption("Publish this machine's work", "local-work"),
+			huh.NewOption("Cancel", "cancel"),
+		).Value(&value).Run()
+		return value, err
+	}
+	if !interactive {
+		return "", fmt.Errorf("authority choice required; pass --authority local-work, remote, reconcile, or cancel")
+	}
+	title := "Initialization covers all ordinary branches and finishes on " + preview.Checkout
+	err := huh.NewSelect[string]().Title(title).Options(
+		huh.NewOption("Use the remote's version", "remote"),
+		huh.NewOption("Commit this machine's work and save to remote", "local-work"),
+		huh.NewOption("Resolve differences locally, then save to remote", "reconcile"),
+		huh.NewOption("Cancel", "cancel"),
+	).Value(&value).Run()
+	return value, err
 }
 
 func input(title, suggested string) (string, error) {
@@ -215,11 +235,11 @@ func input(title, suggested string) (string, error) {
 func commandHelp(name string) string {
 	switch name {
 	case "init":
-		return "Initialize the local clone to use WipStream synchronization with the remote. If local and remote diverge, you may be prompted to decide which work to keep."
+		return "Initialize the local clone to use WipStream synchronization with the remote. \n              If local and remote diverge, you may be prompted to decide which work to keep."
 	case "get":
 		return "Retrieve safe changes from all REMOTE branches before you begin local work."
 	case "push":
-		return "Commit current changes and push all branches to remote. (NOTE: be sure to save edited files first--the CLI CANNOT save your edited files.)"
+		return "Commit current changes and push all branches to remote. \n              (NOTE: be sure to save edited files first--the CLI CANNOT save your edited files.)"
 	case "start":
 		return "Create a new work branch and switch to the new branch from the current branch"
 	case "finish":

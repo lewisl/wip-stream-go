@@ -269,6 +269,16 @@ func (r *Repository) Fetch(remoteName string) error {
 	return e
 }
 
+// QueryRemoteEmpty checks all advertised refs. A HEAD-only query can also
+// return nothing when an existing remote has a broken default branch.
+func (r *Repository) QueryRemoteEmpty(remoteName string) (bool, error) {
+	refs, err := r.Run("ls-remote", remoteName)
+	if err != nil {
+		return false, err
+	}
+	return refs == "", nil
+}
+
 // QueryRemoteDefault contacts the remote to read its default branch name.
 func (r *Repository) QueryRemoteDefault(remoteName string) (string, error) {
 	s, e := r.Run("ls-remote", "--symref", remoteName, "HEAD")

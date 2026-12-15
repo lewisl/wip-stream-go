@@ -23,7 +23,7 @@ type Options struct {
 	Message      func(string) (string, error)
 	Parent       func(string) (string, error)
 	Confirm      func(string) (bool, error)
-	InitChoice   func(string) (string, error)
+	InitChoice   func(InitPreview) (string, error)
 	RemoteBackup func() (parent string, discard bool, err error)
 	RemoteName   string
 	Authority    string
@@ -486,6 +486,61 @@ func initializationConfig(repo *git.Repository, remoteName string, names []strin
 	p.ConfigurationChanges = append(p.ConfigurationChanges, c)
 	return p.ConfigurationChanges, nil
 }
+
+// InitPreview describes the proposed checkout to the authority prompt.
+// An empty remote has no default yet, so the current branch stays checked out.
+type InitPreview struct {
+	RemoteName  string
+	Checkout    string
+	EmptyRemote bool
+}
+
+func (p InitPreview) verifyDefault(repo *git.Repository, fetchedTips map[string]string) error {
+	if p.EmptyRemote {
+		empty, err := repo.QueryRemoteEmpty(p.RemoteName)
+		if err != nil {
+			return err
+		}
+		if !empty || len(fetchedTips) != 0 {
+			return fmt.Errorf("SETUP_STATE_CHANGED: remote is no longer empty, review a fresh preview")
+		}
+		return nil
+	}
+	branch, err := repo.QueryRemoteDefault(p.RemoteName)
+	if err != nil {
+		return err
+	}
+	if branch != p.Checkout || fetchedTips[branch] == "" {
+		return fmt.Errorf("SETUP_STATE_CHANGED: remote default branch changed")
+	}
+	return nil
+}
+
+func (p InitPreview) probeAtomicPush(repo *git.Repository, fetchedTips map[string]string, branches []Branch) error {
+	if !p.EmptyRemote {
+		tip := fetchedTips[p.Checkout]
+		probe := git.RemoteUpdate{Ref: git.BranchRef(p.Checkout), Expected: &tip, Proposed: &tip}
+		return repo.Push(p.RemoteName, []git.RemoteUpdate{probe}, true)
+	}
+
+	// Dry-run the same create-only leases the recorded push will use.
+	var updates []git.RemoteUpdate
+	foundCheckout := false
+	for _, b := range branches {
+		if b.Relation != "local-only" {
+			return fmt.Errorf("SETUP_STATE_CHANGED: remote is no longer empty")
+		}
+		if b.Name == p.Checkout {
+			foundCheckout = true
+		}
+		updates = append(updates, git.RemoteUpdate{Ref: git.BranchRef(b.Name), Proposed: b.Tip})
+	}
+	if !foundCheckout {
+		return fmt.Errorf("SETUP_STATE_CHANGED: initial branch disappeared")
+	}
+	return repo.Push(p.RemoteName, updates, true)
+}
+
 func Init(repo *git.Repository, opts Options) (result Result, err error) {
 	err = locked(repo, "Initialize Repository", true, func() error {
 		if e := preflight(repo, false, true); e != nil {
@@ -522,9 +577,26 @@ func Init(repo *git.Repository, opts Options) (result Result, err error) {
 		if e = repo.Fetch(remoteName); e != nil {
 			return e
 		}
-		remoteDefault, e := repo.QueryRemoteDefault(remoteName)
+		approvedFetchedTips, e := refTips(repo, git.RemoteTrackingRef(remoteName, ""))
 		if e != nil {
 			return e
+		}
+		preview := InitPreview{RemoteName: remoteName, Checkout: branch}
+		// Losing previously tracked branches is not a first publication.
+		if configuredRemoteName == "" && len(previousFetchedTips) == 0 && len(approvedFetchedTips) == 0 {
+			preview.EmptyRemote, e = repo.QueryRemoteEmpty(remoteName)
+			if e != nil {
+				return e
+			}
+		}
+		if !preview.EmptyRemote {
+			preview.Checkout, e = repo.QueryRemoteDefault(remoteName)
+			if e != nil {
+				return e
+			}
+			if approvedFetchedTips[preview.Checkout] == "" {
+				return fmt.Errorf("REMOTE_DEFAULT_MISSING: remote default branch has no fetched commit")
+			}
 		}
 		branches, e := inventory(repo, remoteName, previousFetchedTips)
 		if e != nil {
@@ -534,7 +606,7 @@ func Init(repo *git.Repository, opts Options) (result Result, err error) {
 		if e != nil {
 			return e
 		}
-		choiceRequired := status != ""
+		choiceRequired := preview.EmptyRemote || status != ""
 		for _, b := range branches {
 			if b.Relation != "equal" && b.Relation != "remote-only" {
 				choiceRequired = true
@@ -544,22 +616,27 @@ func Init(repo *git.Repository, opts Options) (result Result, err error) {
 		if e != nil {
 			return e
 		}
-		approvedFetchedTips, e := refTips(repo, git.RemoteTrackingRef(remoteName, ""))
-		if e != nil {
-			return e
-		}
 		choice := opts.Authority
 		if choice == "" && choiceRequired {
 			if opts.InitChoice == nil {
+				if preview.EmptyRemote {
+					return fmt.Errorf("AUTHORITY_CHOICE_REQUIRED: select local-work or cancel for an empty remote")
+				}
 				return fmt.Errorf("AUTHORITY_CHOICE_REQUIRED: select local-work, remote, reconcile, or cancel")
 			}
-			choice, e = opts.InitChoice("Initialization covers all ordinary branches and finishes on " + remoteDefault)
+			choice, e = opts.InitChoice(preview)
 			if e != nil {
 				return e
+			}
+			if choice == "" {
+				return fmt.Errorf("CANCELLED: local work retained")
 			}
 		}
 		if choice == "" {
 			choice = "local-work"
+		}
+		if preview.EmptyRemote && choice != "local-work" && choice != "cancel" {
+			return fmt.Errorf("INVALID_AUTHORITY: remote %q is empty, select local-work or cancel", remoteName)
 		}
 		switch choice {
 		case "cancel":
@@ -585,12 +662,11 @@ func Init(repo *git.Repository, opts Options) (result Result, err error) {
 			if e != nil {
 				return e
 			}
-			queriedRemoteDefault, e := repo.QueryRemoteDefault(remoteName)
-			if e != nil {
-				return e
-			}
-			if !maps.Equal(freshFetchedTips, approvedFetchedTips) || queriedRemoteDefault != remoteDefault {
+			if !maps.Equal(freshFetchedTips, approvedFetchedTips) {
 				return fmt.Errorf("SETUP_STATE_CHANGED: remote moved")
+			}
+			if e = preview.verifyDefault(repo, freshFetchedTips); e != nil {
+				return e
 			}
 			state, e = snapshotState(repo)
 			if e != nil {
@@ -605,7 +681,7 @@ func Init(repo *git.Repository, opts Options) (result Result, err error) {
 			return e
 		}
 		if choice == "remote" {
-			result, e = adoptRemote(repo, opts, remoteName, branch, remoteDefault, approvedFetchedTips, verify)
+			result, e = adoptRemote(repo, opts, remoteName, branch, preview.Checkout, approvedFetchedTips, verify)
 			return e
 		}
 		cp, e := checkpoint(repo, branch, opts)
@@ -616,6 +692,13 @@ func Init(repo *git.Repository, opts Options) (result Result, err error) {
 		if e = repo.Fetch(remoteName); e != nil {
 			return e
 		}
+		fetchedTips, e := refTips(repo, git.RemoteTrackingRef(remoteName, ""))
+		if e != nil {
+			return e
+		}
+		if e = preview.verifyDefault(repo, fetchedTips); e != nil {
+			return e
+		}
 		branches, e = inventory(repo, remoteName, previousFetchedTips)
 		if e != nil {
 			return e
@@ -623,15 +706,7 @@ func Init(repo *git.Repository, opts Options) (result Result, err error) {
 		if e = safeBranches(branches, true); e != nil {
 			return e
 		}
-		fetchedTips, e := refTips(repo, git.RemoteTrackingRef(remoteName, ""))
-		if e != nil {
-			return e
-		}
-		fetchedDefaultTip, ok := fetchedTips[remoteDefault]
-		if !ok {
-			return fmt.Errorf("REMOTE_DEFAULT_MISSING")
-		}
-		if e = repo.Push(remoteName, []git.RemoteUpdate{{Ref: git.BranchRef(remoteDefault), Expected: git.Ptr(fetchedDefaultTip), Proposed: git.Ptr(fetchedDefaultTip)}}, true); e != nil {
+		if e = preview.probeAtomicPush(repo, fetchedTips, branches); e != nil {
 			return e
 		}
 		names := map[string]bool{}
@@ -648,8 +723,8 @@ func Init(repo *git.Repository, opts Options) (result Result, err error) {
 		if e != nil {
 			return e
 		}
-		head := &operations.RemoteHead{Remote: remoteName, Before: before, After: git.Ptr(git.RemoteTrackingRef(remoteName, remoteDefault))}
-		result, e = reconcile(repo, "Initialize Repository", remoteName, branch, remoteDefault, branches, cp, config, head)
+		head := &operations.RemoteHead{Remote: remoteName, Before: before, After: git.Ptr(git.RemoteTrackingRef(remoteName, preview.Checkout))}
+		result, e = reconcile(repo, "Initialize Repository", remoteName, branch, preview.Checkout, branches, cp, config, head)
 		return e
 	})
 	if err != nil && result.CheckpointCreated {

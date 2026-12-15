@@ -26,15 +26,22 @@ Branch selection uses your normal Git client, for example `git switch my-task`.
 
 ## init
 
-Initialize each independent clone. Successful setup synchronizes ordinary
-branches and checks out the remote default branch. Files already saved to disk
-are authoritative; the app does not save editor buffers.
+Initialize each independent clone. Setup synchronizes all ordinary branches
+and checks out the default branch of an existing remote. Save your editor
+buffers to disk before running the command.
 
 ```sh
 wipstream init
 ```
 
-If a choice is needed, WipStream prompts you in an interactive terminal to keep
+For a new project with a first local commit and an empty remote, choose
+**Publish this machine's work** or **Cancel**. To publish noninteractively,
+use `wipstream init --authority local-work` and include `-m "Message"` if
+changes need committing. Setup keeps the current branch checked out and
+configures upstream tracking and the local remote HEAD. If someone publishes
+before your approval is applied, review the new remote state and retry.
+
+For a populated remote, WipStream prompts you when needed to keep
 this computer's work, use the remote's version, resolve differences first, or
 cancel. You don't need to choose an option beforehand. A clean matching clone
 needs no authority decision.

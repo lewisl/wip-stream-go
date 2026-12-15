@@ -91,6 +91,10 @@ func observe(t *testing.T, f fixture) observedState {
 		t.Fatal(err)
 	}
 	entries, err := os.ReadDir(filepath.Join(common, "wipstream", "operations"))
+	if os.IsNotExist(err) {
+		// A new project has no receipt directory until its first operation.
+		return state
+	}
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -92,6 +92,30 @@ func TestCLIHelpDoesNotRequireRepository(t *testing.T) {
 	}
 }
 
+func TestCLIInitEmptyRemote(t *testing.T) {
+	f := cliFixture(t)
+	empty := filepath.Join(f.root, "new.git")
+	cliGit(t, f.root, "init", "--bare", "--initial-branch=main", empty)
+	cliGit(t, f.first, "remote", "add", "upstream", empty)
+	out, _, err := runCLI(t, f.first, "init", "--remote", "upstream")
+	if err == nil || !strings.Contains(err.Error(), "--authority local-work") || out != "" {
+		t.Fatal("noninteractive first publication needs explicit approval", err, out)
+	}
+	if cliGit(t, f.first, "ls-remote", "upstream") != "" {
+		t.Fatal("first publication occurred without approval")
+	}
+	result := execute(t, f.first, "init", "--remote", "upstream", "--authority", "local-work")
+	if !result.Published || cliGit(t, f.first, "rev-parse", "--abbrev-ref", "@{upstream}") != "upstream/main" {
+		t.Fatal("selected remote was not initialized")
+	}
+	cliWrite(t, f.first, "next.txt", "next\n")
+	execute(t, f.first, "push", "-m", "next checkpoint")
+	execute(t, f.first, "get")
+	if cliGit(t, empty, "show", "main:next.txt") != "next" {
+		t.Fatal("subsequent push did not reach the selected remote")
+	}
+}
+
 func TestCLILifecycle(t *testing.T) {
 	for _, disposition := range []string{"retain", "delete"} {
 		t.Run(disposition, func(t *testing.T) {
